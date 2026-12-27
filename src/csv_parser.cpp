@@ -1,8 +1,8 @@
 #include "mdt/csv_parser.hpp"
 
 #include <array>
-#include <cctype>
 #include <charconv>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -52,6 +52,32 @@ bool parse_bool(std::string_view field, bool& out) {
     return false;
 }
 
+// Checking a prefix alone would hide malformed rows such as "id,price,1,2,3,true,true".
+bool is_header(std::string_view line) {
+    if (line.ends_with('\r')) {
+        line.remove_suffix(1);
+    }
+    if (line.empty() || (line.front() >= '0' && line.front() <= '9')) {
+        return false;
+    }
+    std::string lower(line);
+    for (char& ch : lower) {
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = static_cast<char>(ch - 'A' + 'a');
+        }
+    }
+    const std::string_view header(lower);
+    const auto comma = header.find(',');
+    const auto id = header.substr(0, comma);
+    if (comma == std::string_view::npos ||
+        (id != "id" && id != "trade id" && id != "trade_id" && id != "tradeid")) {
+        return false;
+    }
+    const auto rest = header.substr(comma + 1);
+    return rest == "price,qty,quote_qty,time,is_buyer_maker,is_best_match" ||
+           rest == "price,qty,quoteqty,time,isbuyermaker,isbestmatch";
+}
+
 } // namespace
 
 std::optional<Trade> parse_line(std::string_view line) {
@@ -83,12 +109,22 @@ std::optional<Trade> parse_line(std::string_view line) {
     }
 
     Trade trade{};
+    bool is_best_match;
     if (!parse_number(fields[0], trade.id) ||
         !parse_number(fields[1], trade.price) ||
         !parse_number(fields[2], trade.qty) ||
         !parse_number(fields[3], trade.quote_qty) ||
         !parse_number(fields[4], trade.timestamp_ms) ||
-        !parse_bool(fields[5], trade.is_buyer_maker)) {
+        !parse_bool(fields[5], trade.is_buyer_maker) ||
+        !parse_bool(fields[6], is_best_match)) {
+        return std::nullopt;
+    }
+
+    // A numeric parser can accept "nan" and "inf" as valid floating-point values.
+    if (trade.id < 0 || !std::isfinite(trade.price) || trade.price <= 0.0 ||
+        !std::isfinite(trade.qty) || trade.qty <= 0.0 ||
+        !std::isfinite(trade.quote_qty) || trade.quote_qty < 0.0 ||
+        trade.timestamp_ms < 0) {
         return std::nullopt;
     }
 
@@ -110,17 +146,19 @@ ParseResult parse_file(const std::string& path) {
 
     ParseResult result;
     std::string line;
-    bool first_line = true;
+    bool first_record = true;
     while (std::getline(file, line)) {
-        if (first_line) {
-            first_line = false;
-            // Header detection: a data line always starts with a trade id.
-            if (!line.empty() && !std::isdigit(static_cast<unsigned char>(line[0]))) {
+        if (first_record && line.starts_with("\xEF\xBB\xBF")) {
+            line.erase(0, 3); // UTF-8 byte order mark, with or without a header
+        }
+        if (line.find_first_not_of(" \t\r") == std::string::npos) {
+            continue;
+        }
+        if (first_record) {
+            first_record = false;
+            if (is_header(line)) {
                 continue;
             }
-        }
-        if (line.empty()) {
-            continue;
         }
         if (auto trade = parse_line(line)) {
             result.trades.push_back(*trade);

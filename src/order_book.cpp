@@ -1,5 +1,7 @@
 #include "mdt/order_book.hpp"
 
+#include <cmath>
+
 namespace mdt {
 
 namespace {
@@ -20,7 +22,7 @@ void remove_order(LevelMap& levels, std::int64_t price_ticks, double qty) {
 } // namespace
 
 bool OrderBook::add(OrderId id, Side side, std::int64_t price_ticks, double qty) {
-    if (qty <= 0.0 || orders_.contains(id)) {
+    if (!std::isfinite(qty) || qty <= 0.0 || orders_.contains(id)) {
         return false;
     }
     orders_.emplace(id, OrderInfo{side, price_ticks, qty});
@@ -46,7 +48,7 @@ bool OrderBook::cancel(OrderId id) {
 }
 
 bool OrderBook::modify(OrderId id, double new_qty) {
-    if (new_qty <= 0.0) {
+    if (!std::isfinite(new_qty) || new_qty <= 0.0) {
         return false;
     }
     auto it = orders_.find(id);

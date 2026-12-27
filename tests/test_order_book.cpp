@@ -1,5 +1,7 @@
 #include "doctest/doctest.h"
 
+#include <limits>
+
 #include "mdt/order_book.hpp"
 
 using mdt::OrderBook;
@@ -116,4 +118,21 @@ TEST_CASE("modify changes quantity but keeps price and side") {
     CHECK_FALSE(book.modify(99, 1.0)); // unknown id
     CHECK_FALSE(book.modify(1, 0.0));
     CHECK_FALSE(book.modify(1, -2.0));
+}
+
+TEST_CASE("non-finite quantities leave the order book unchanged") {
+    OrderBook book;
+    REQUIRE(book.add(1, Side::Buy, 100, 2.0));
+    for (double qty : {std::numeric_limits<double>::quiet_NaN(),
+                       std::numeric_limits<double>::infinity()}) {
+        CHECK_FALSE(book.add(2, Side::Sell, 101, qty));
+        CHECK_FALSE(book.modify(1, qty));
+    }
+    CHECK(book.order_count() == 1);
+    CHECK_FALSE(book.best_ask().has_value());
+    const auto bids = book.depth(Side::Buy, 1);
+    REQUIRE(bids.size() == 1);
+    CHECK(bids.front().total_qty == doctest::Approx(2.0));
+    CHECK(book.modify(1, 3.0));
+    CHECK(book.depth(Side::Buy, 1).at(0).total_qty == doctest::Approx(3.0));
 }

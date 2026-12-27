@@ -34,3 +34,7 @@ add_executable(mdt_tests
 target_link_libraries(mdt_tests PRIVATE mdt)
 target_include_directories(mdt_tests PRIVATE third_party)
 add_test(NAME mdt_tests COMMAND mdt_tests)
+
+add_test(NAME tickstats_output
+    COMMAND ${CMAKE_COMMAND} -DTICKSTATS=$<TARGET_FILE:tickstats>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_tickstats.cmake)
