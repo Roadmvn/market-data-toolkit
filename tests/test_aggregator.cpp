@@ -104,3 +104,49 @@ TEST_CASE("realized_volatility returns 0 for fewer than 3 windows") {
     CHECK(mdt::realized_volatility({stats(100.0)}) == doctest::Approx(0.0));
     CHECK(mdt::realized_volatility({stats(100.0), stats(105.0)}) == doctest::Approx(0.0));
 }
+
+TEST_CASE("aggregate preserves source order for tied timestamps in both input orders") {
+    const auto first = make_trade(1000, 100.0, 1.0);
+    const auto second = make_trade(1000, 120.0, 2.0);
+    const auto next = make_trade(60000, 110.0, 3.0);
+    for (const auto& trades : {std::vector{first, second, next},
+                               std::vector{next, first, second}}) {
+        auto windows = mdt::aggregate(trades, 60);
+        REQUIRE(windows.size() == 2);
+        CHECK(windows[0].open == 100.0);
+        CHECK(windows[0].close == 120.0);
+        CHECK(windows[0].vwap == doctest::Approx(340.0 / 3.0));
+        CHECK(windows[1].open == 110.0);
+    }
+}
+
+TEST_CASE("aggregate preserves tied prices in file order across two overlapping batches") {
+    const std::vector<mdt::Trade> trades = {
+        make_trade(1000, 100.0, 1.0), make_trade(60000, 110.0, 1.0),
+        make_trade(1000, 101.0, 1.0), make_trade(60000, 111.0, 1.0),
+    };
+    const auto windows = mdt::aggregate(trades, 60);
+    REQUIRE(windows.size() == 2);
+    CHECK(windows[0].open == 100.0);
+    CHECK(windows[0].close == 101.0);
+    CHECK(windows[1].open == 110.0);
+    CHECK(windows[1].close == 111.0);
+}
+
+TEST_CASE("aggregate keeps tied timestamps stable across three out-of-order batches") {
+    const std::vector<mdt::Trade> trades = {
+        make_trade(60000, 110.0, 1.0), make_trade(1000, 100.0, 1.0),
+        make_trade(60000, 111.0, 1.0), make_trade(1000, 101.0, 1.0),
+        make_trade(60000, 112.0, 1.0), make_trade(1000, 102.0, 1.0),
+    };
+    const auto original = trades;
+    const auto windows = mdt::aggregate(trades, 60);
+    REQUIRE(windows.size() == 2);
+    CHECK(windows[0].open == 100.0);
+    CHECK(windows[0].close == 102.0);
+    CHECK(windows[1].open == 110.0);
+    CHECK(windows[1].close == 112.0);
+    for (std::size_t i = 0; i < trades.size(); ++i) {
+        CHECK(trades[i].price == original[i].price);
+    }
+}

@@ -2,29 +2,22 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace mdt {
 
-std::vector<WindowStats> aggregate(const std::vector<Trade>& trades, int window_seconds) {
+namespace {
+
+std::vector<WindowStats> aggregate_sorted(const std::vector<Trade>& trades, int window_seconds) {
     std::vector<WindowStats> windows;
-    if (trades.empty() || window_seconds <= 0) {
-        return windows;
-    }
-
-    std::vector<Trade> sorted = trades;
-    std::stable_sort(sorted.begin(), sorted.end(),
-                     [](const Trade& a, const Trade& b) { return a.timestamp_ms < b.timestamp_ms; });
-
     const long long window_ms = static_cast<long long>(window_seconds) * 1000;
-    long long current_bucket = -1;
     double notional = 0.0; // sum of price * qty for the current window
 
-    for (const Trade& trade : sorted) {
-        const long long bucket = trade.timestamp_ms / window_ms;
-        if (bucket != current_bucket) {
-            current_bucket = bucket;
+    for (const Trade& trade : trades) {
+        const long long start = (trade.timestamp_ms / window_ms) * window_ms;
+        if (windows.empty() || windows.back().window_start_ms != start) {
             notional = 0.0;
-            windows.push_back({bucket * window_ms, trade.price, trade.price,
+            windows.push_back({start, trade.price, trade.price,
                                trade.price, trade.price, 0.0, 0.0, 0});
         }
         WindowStats& w = windows.back();
@@ -37,6 +30,35 @@ std::vector<WindowStats> aggregate(const std::vector<Trade>& trades, int window_
         w.vwap = w.volume > 0.0 ? notional / w.volume : 0.0;
     }
     return windows;
+}
+
+} // namespace
+
+std::vector<WindowStats> aggregate(const std::vector<Trade>& trades, int window_seconds) {
+    if (trades.empty() || window_seconds <= 0) {
+        return {};
+    }
+
+    const auto earlier = [](const Trade& a, const Trade& b) {
+        return a.timestamp_ms < b.timestamp_ms;
+    };
+    const auto split = std::is_sorted_until(trades.begin(), trades.end(), earlier);
+    if (split == trades.end()) {
+        return aggregate_sorted(trades, window_seconds);
+    }
+
+    // Both algorithms preserve file order on ties for opening and closing prices.
+    std::vector<Trade> sorted;
+    if (std::is_sorted(split, trades.end(), earlier)) {
+        // Two chronological batches can be merged in linear time.
+        sorted.reserve(trades.size());
+        std::merge(trades.begin(), split, split, trades.end(),
+                   std::back_inserter(sorted), earlier);
+    } else {
+        sorted = trades;
+        std::stable_sort(sorted.begin(), sorted.end(), earlier);
+    }
+    return aggregate_sorted(sorted, window_seconds);
 }
 
 double overall_vwap(const std::vector<Trade>& trades) {

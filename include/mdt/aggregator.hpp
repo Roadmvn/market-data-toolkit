@@ -19,8 +19,9 @@ struct WindowStats {
 };
 
 // Buckets trades into fixed time windows (timestamp_ms / window_ms) and
-// computes OHLC, volume and VWAP per window. Binance dumps are time-sorted,
-// but the input is sorted defensively anyway.
+// computes OHLC, volume and VWAP per window. Chronological input is read
+// directly. Two sorted batches are merged. Other input is stably sorted
+// on a copy. Trades at the same timestamp retain file order in all cases.
 std::vector<WindowStats> aggregate(const std::vector<Trade>& trades, int window_seconds);
 
 // Volume-weighted average price over the whole trade set, 0 if empty.
