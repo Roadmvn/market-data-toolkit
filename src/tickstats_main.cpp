@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstring>
 #include <ctime>
 #include <iomanip>
@@ -59,21 +61,32 @@ int main(int argc, char** argv) {
 
     const auto windows = mdt::aggregate(parsed.trades, window_seconds);
 
+    // A two-decimal display can turn a whole day of ETH/BTC prices into 0.03.
+    const auto needs_precision = [](double price) {
+        return std::round(price * 100.0) / 100.0 != price;
+    };
+    const bool subcent = std::any_of(windows.begin(), windows.end(), [&](const auto& w) {
+        return needs_precision(w.open) || needs_precision(w.high) ||
+               needs_precision(w.low) || needs_precision(w.close);
+    });
+    const int decimals = subcent ? 8 : 2;
+    const int price_width = 8 + decimals;
+
     std::cout << std::left << std::setw(21) << "window start (UTC)" << std::right
-              << std::setw(10) << "open" << std::setw(10) << "high"
-              << std::setw(10) << "low" << std::setw(10) << "close"
-              << std::setw(12) << "volume" << std::setw(10) << "vwap"
+              << std::setw(price_width) << "open" << std::setw(price_width) << "high"
+              << std::setw(price_width) << "low" << std::setw(price_width) << "close"
+              << std::setw(12) << "volume" << std::setw(price_width) << "vwap"
               << std::setw(8) << "trades" << "\n";
 
     std::cout << std::fixed;
     for (const auto& w : windows) {
         std::cout << std::left << std::setw(21) << format_utc(w.window_start_ms)
-                  << std::right << std::setprecision(2)
-                  << std::setw(10) << w.open << std::setw(10) << w.high
-                  << std::setw(10) << w.low << std::setw(10) << w.close
-                  << std::setprecision(4) << std::setw(12) << w.volume
-                  << std::setprecision(2) << std::setw(10) << w.vwap
-                  << std::setw(8) << w.trade_count << "\n";
+                  << std::right << std::setprecision(decimals)
+                  << ' ' << std::setw(price_width - 1) << w.open << ' ' << std::setw(price_width - 1) << w.high
+                  << ' ' << std::setw(price_width - 1) << w.low << ' ' << std::setw(price_width - 1) << w.close
+                  << std::setprecision(4) << ' ' << std::setw(11) << w.volume
+                  << std::setprecision(decimals) << ' ' << std::setw(price_width - 1) << w.vwap
+                  << ' ' << std::setw(7) << w.trade_count << "\n";
     }
 
     const double vwap = mdt::overall_vwap(parsed.trades);
@@ -81,7 +94,7 @@ int main(int argc, char** argv) {
     std::cout << "\n"
               << "trades: " << parsed.trades.size()
               << "  malformed lines: " << parsed.malformed_lines
-              << std::setprecision(2) << "  overall vwap: " << vwap
+              << std::setprecision(decimals) << "  overall vwap: " << vwap
               << std::setprecision(4) << "  realized volatility: " << vol * 100.0
               << "%\n";
     return 0;

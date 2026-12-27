@@ -36,6 +36,8 @@ window start (UTC)         open      high       low     close      volume      v
 trades: 150  malformed lines: 0  overall vwap: 42078.05  realized volatility: 0.1006%
 ```
 
+When any displayed OHLC price needs more than two decimal places, `tickstats` uses eight decimal places for all prices and VWAPs in that report. This only changes formatting.
+
 ### book_demo
 
 Interactive, but also works with piped input:
@@ -80,8 +82,9 @@ The script pulls the daily spot trades dump from data.binance.vision and unzips 
 
 ## Design notes
 
-- **`std::from_chars` for parsing.** It reads numbers straight out of the input buffer: no locale lookup, no `std::string` allocation, no exceptions. On multi-million-line dumps this is significantly faster than `stringstream` or `std::stod`. Malformed lines are counted and skipped, never thrown on.
-- **Integer ticks for prices.** Order book levels are keyed by `int64_t` ticks, never doubles. Price keys must compare exactly; doubles carry representation error (421.50 has no exact binary form) and would silently split one level into several.
+- **CSV input.** Trade IDs and timestamps must be non-negative. Both flags are checked. Prices and quantities must be positive and finite. Quote quantities may round to zero. The first nonblank record may contain a UTF-8 byte order mark and a seven-column header in snake case or camel case. Column names are case-insensitive. Malformed records are counted and skipped.
+- **Aggregation order.** A chronological input is read directly without copying the trades. If two chronological batches overlap, a stable merge combines them in linear time. More disordered data falls back to a stable sort of a copy. Records sharing a millisecond keep their file order, which determines the opening and closing prices.
+- **Integer ticks for prices.** Order book levels are keyed by `int64_t` ticks, never doubles. Price keys must compare exactly; doubles carry representation error (421.51 has no exact binary form) and would silently split one level into several.
 - **`std::map` for the book sides.** Bids use `std::greater` so `begin()` is always the best price on both sides, and depth queries are a simple in-order walk. The trade-off is O(log n) per update and pointer-chasing through tree nodes. Real HFT books avoid this with contiguous price-level arrays indexed by tick offset, or intrusive structures tuned for cache locality - worth doing, but not the point of this project.
 - **Microsecond normalization.** Some Binance dumps use microsecond timestamps; the parser detects values above 10^15 and normalizes them to milliseconds.
 - **Out of scope: matching engine.** The book answers queries only (best, spread, mid, depth). Crossing and order matching are intentionally left for the next project.
