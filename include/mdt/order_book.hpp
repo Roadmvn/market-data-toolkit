@@ -19,7 +19,7 @@ using OrderId = std::int64_t;
 //
 // Prices are stored as integer ticks, never as doubles. Price levels are map
 // keys and must compare exactly; doubles accumulate representation error
-// (421.50 has no exact binary form), which would silently split one price
+// (421.51 has no exact binary form), which would silently split one price
 // level into several.
 class OrderBook {
 public:
@@ -29,14 +29,14 @@ public:
         std::size_t order_count;
     };
 
-    // false if the id already exists or qty <= 0.
+    // false if the id already exists or qty is non-finite or non-positive.
     bool add(OrderId id, Side side, std::int64_t price_ticks, double qty);
 
     // false if the id is unknown.
     bool cancel(OrderId id);
 
     // Changes quantity only, keeps price and side. false if the id is
-    // unknown or new_qty <= 0.
+    // unknown or new_qty is non-finite or non-positive.
     bool modify(OrderId id, double new_qty);
 
     std::optional<std::int64_t> best_bid() const;
