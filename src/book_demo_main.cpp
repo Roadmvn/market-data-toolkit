@@ -1,9 +1,12 @@
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <iomanip>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 
 #include "mdt/order_book.hpp"
 
@@ -13,8 +16,13 @@ namespace {
 // i.e. 1 tick = 0.01 (2 decimals, enough for USDT pairs in this demo).
 constexpr double kTickScale = 100.0;
 
-std::int64_t to_ticks(double price) {
-    return static_cast<std::int64_t>(std::llround(price * kTickScale));
+std::optional<std::int64_t> to_ticks(double price) {
+    const double ticks = price * kTickScale;
+    // INT64_MAX rounds up to 2^63 as a double. Keep the upper bound exclusive.
+    if (!(ticks >= -0x1p63 && ticks < 0x1p63)) {
+        return std::nullopt;
+    }
+    return static_cast<std::int64_t>(std::llround(ticks));
 }
 
 double to_price(std::int64_t ticks) {
@@ -87,104 +95,158 @@ void print_book(const mdt::OrderBook& book, std::size_t n_levels) {
     std::cout << "  orders: " << book.order_count() << "\n";
 }
 
-// Returns false when the session should end (Q command).
-bool handle_command(mdt::OrderBook& book, const std::string& line) {
+enum class CommandResult { Accepted, Rejected, Quit };
+
+CommandResult handle_command(mdt::OrderBook& book, const std::string& line, bool strict) {
     std::istringstream input(line);
     std::string command;
     if (!(input >> command) || command.size() != 1) {
         std::cout << "unknown command, type H for help\n";
-        return true;
+        return CommandResult::Rejected;
     }
 
-    switch (std::toupper(static_cast<unsigned char>(command[0]))) {
+    const auto op = std::toupper(static_cast<unsigned char>(command[0]));
+    // In strict mode "M 7.25" must not modify order 7 to quantity .25.
+    auto read_args = [&](auto&... args) {
+        auto read = [&](auto& value) {
+            return (input >> value) && (!strict || input.eof() || std::isspace(input.peek()));
+        };
+        return (read(args) && ...) && (!strict || (input >> std::ws).eof());
+    };
+    if (strict && (op == 'P' || op == 'H' || op == 'Q') && !(input >> std::ws).eof()) {
+        std::cout << "usage: " << static_cast<char>(op) << "\n";
+        return CommandResult::Rejected;
+    }
+
+    switch (op) {
     case 'A': {
         mdt::OrderId id;
         std::string side_token;
         double price;
         double qty;
-        if (!(input >> id >> side_token >> price >> qty) ||
+        if (!read_args(id, side_token, price, qty) ||
             (side_token != "B" && side_token != "S")) {
             std::cout << "usage: A <id> <B|S> <price> <qty>\n";
-            return true;
+            return CommandResult::Rejected;
         }
         const mdt::Side side = side_token == "B" ? mdt::Side::Buy : mdt::Side::Sell;
-        if (book.add(id, side, to_ticks(price), qty)) {
+        const auto ticks = to_ticks(price);
+        if (!ticks) {
+            std::cout << "add rejected: invalid or out-of-range price\n";
+            return CommandResult::Rejected;
+        }
+        if (book.add(id, side, *ticks, qty)) {
             std::cout << "added order " << id << "\n";
         } else {
             std::cout << "add rejected: duplicate id or non-positive qty\n";
+            return CommandResult::Rejected;
         }
-        return true;
+        return CommandResult::Accepted;
     }
     case 'C': {
         mdt::OrderId id;
-        if (!(input >> id)) {
+        if (!read_args(id)) {
             std::cout << "usage: C <id>\n";
-            return true;
+            return CommandResult::Rejected;
         }
         if (book.cancel(id)) {
             std::cout << "cancelled order " << id << "\n";
         } else {
             std::cout << "cancel rejected: unknown id\n";
+            return CommandResult::Rejected;
         }
-        return true;
+        return CommandResult::Accepted;
     }
     case 'M': {
         mdt::OrderId id;
         double qty;
-        if (!(input >> id >> qty)) {
+        if (!read_args(id, qty)) {
             std::cout << "usage: M <id> <qty>\n";
-            return true;
+            return CommandResult::Rejected;
         }
         if (book.modify(id, qty)) {
             std::cout << "modified order " << id << "\n";
         } else {
             std::cout << "modify rejected: unknown id or non-positive qty\n";
+            return CommandResult::Rejected;
         }
-        return true;
+        return CommandResult::Accepted;
     }
     case 'P':
         print_book(book, 5);
-        return true;
+        return CommandResult::Accepted;
     case 'D': {
         std::size_t n_levels;
-        if (!(input >> n_levels) || n_levels == 0) {
+        input >> std::ws;
+        if ((strict && input.peek() == '-') || !read_args(n_levels) || n_levels == 0) {
             std::cout << "usage: D <n>\n";
-            return true;
+            return CommandResult::Rejected;
         }
         print_book(book, n_levels);
-        return true;
+        return CommandResult::Accepted;
     }
     case 'H':
         print_help();
-        return true;
+        return CommandResult::Accepted;
     case 'Q':
-        return false;
+        return CommandResult::Quit;
     default:
         std::cout << "unknown command, type H for help\n";
-        return true;
+        return CommandResult::Rejected;
     }
+}
+
+bool flush_output() {
+    if (!std::cout.flush() || std::ferror(stdout)) {
+        std::cerr << "Error: cannot write output.\n";
+        return false;
+    }
+    return true;
 }
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const bool strict = argc == 2 && std::string_view(argv[1]) == "--strict";
+    if (argc != 1 && !strict) {
+        std::cerr << "Usage: book_demo [--strict]\n";
+        return 1;
+    }
+
+    std::size_t line_number = 0;
     std::cout << "book_demo - in-memory limit order book\n";
     print_help();
 
     mdt::OrderBook book;
     std::string line;
     while (true) {
-        std::cout << "> " << std::flush;
-        if (!std::getline(std::cin, line)) {
+        std::cout << "> ";
+        if (!flush_output()) {
+            return 1;
+        }
+        std::getline(std::cin, line);
+        // A synchronized stream can report EOF on a stdio read error,
+        // even after extracting part of a command.
+        if (std::ferror(stdin) || std::cin.bad() || (std::cin.fail() && !std::cin.eof())) {
+            std::cerr << "Error: cannot read input.\n";
+            return 1;
+        }
+        if (!std::cin) {
             break;
         }
-        if (line.empty()) {
+        ++line_number;
+        if (line.empty() || (strict && line == "\r")) {
             continue;
         }
-        if (!handle_command(book, line)) {
+        const auto result = handle_command(book, line, strict);
+        if (result == CommandResult::Quit) {
             break;
+        }
+        if (strict && result == CommandResult::Rejected) {
+            std::cerr << "Error: command rejected at line " << line_number << ".\n";
+            return 1;
         }
     }
     std::cout << "bye\n";
-    return 0;
+    return flush_output() ? 0 : 1;
 }

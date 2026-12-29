@@ -38,3 +38,7 @@ add_test(NAME mdt_tests COMMAND mdt_tests)
 add_test(NAME tickstats_output
     COMMAND ${CMAKE_COMMAND} -DTICKSTATS=$<TARGET_FILE:tickstats>
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_tickstats.cmake)
+
+add_test(NAME book_demo_input
+    COMMAND ${CMAKE_COMMAND} -DBOOK_DEMO=$<TARGET_FILE:book_demo>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_book_demo.cmake)

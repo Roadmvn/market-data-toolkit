@@ -40,6 +40,20 @@ When any displayed OHLC price needs more than two decimal places, `tickstats` us
 
 ### book_demo
 
+For scripts, use `--strict` to stop at the first rejected command. For example,
+the duplicate ID below causes exit status 1 and a line 2 diagnostic on stderr.
+The final `P` never runs. Earlier output is not rolled back.
+
+```
+printf 'A 1 B 1.00 2\nA 1 S 1.05 3\nP\n' | ./build/book_demo --strict
+```
+
+Strict mode requires complete, whitespace-separated arguments, counts empty
+lines and stops normally at `Q` or EOF. Without the flag, a rejected command
+does not end the session. Both modes reject prices outside the signed 64-bit
+tick range after scaling the parsed double. Unknown or repeated options and
+I/O failures return a nonzero status.
+
 Interactive, but also works with piped input:
 
 ```
