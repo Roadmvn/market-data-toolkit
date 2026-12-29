@@ -136,3 +136,22 @@ TEST_CASE("non-finite quantities leave the order book unchanged") {
     CHECK(book.modify(1, 3.0));
     CHECK(book.depth(Side::Buy, 1).at(0).total_qty == doctest::Approx(3.0));
 }
+
+TEST_CASE("spread distinguishes a signed boundary from one tick beyond it") {
+    constexpr auto low = std::numeric_limits<std::int64_t>::min();
+    constexpr auto high = std::numeric_limits<std::int64_t>::max();
+    OrderBook book;
+    REQUIRE(book.add(1, Side::Buy, -1, 1));
+    REQUIRE(book.add(2, Side::Sell, high, 1));
+    CHECK_FALSE(book.spread().has_value());
+
+    REQUIRE(book.add(3, Side::Sell, high - 1, 1));
+    CHECK(book.spread() == high);
+
+    // Crossed books are allowed, including an exactly representable minimum.
+    REQUIRE(book.add(4, Side::Buy, 1, 1));
+    REQUIRE(book.add(5, Side::Sell, low + 1, 1));
+    CHECK(book.spread() == low);
+    REQUIRE(book.add(6, Side::Sell, low, 1));
+    CHECK_FALSE(book.spread().has_value());
+}

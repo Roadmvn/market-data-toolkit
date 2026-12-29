@@ -1,6 +1,7 @@
 #include "mdt/order_book.hpp"
 
 #include <cmath>
+#include <limits>
 
 namespace mdt {
 
@@ -81,6 +82,11 @@ std::optional<std::int64_t> OrderBook::spread() const {
     auto bid = best_bid();
     auto ask = best_ask();
     if (!bid || !ask) {
+        return std::nullopt;
+    }
+    constexpr auto low = std::numeric_limits<std::int64_t>::min();
+    constexpr auto high = std::numeric_limits<std::int64_t>::max();
+    if ((*bid < 0 && *ask > high + *bid) || (*bid > 0 && *ask < low + *bid)) {
         return std::nullopt;
     }
     return *ask - *bid;

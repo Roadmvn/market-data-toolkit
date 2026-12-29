@@ -41,6 +41,7 @@ public:
 
     std::optional<std::int64_t> best_bid() const;
     std::optional<std::int64_t> best_ask() const;
+    // Empty if either side is missing or ask - bid cannot fit in int64_t.
     std::optional<std::int64_t> spread() const;
     std::optional<double> mid() const; // in ticks, fractional
 
